@@ -10,7 +10,7 @@ namespace Win32InteropBuilder.Model
 {
     public static class WellKnownTypes
     {
-        public static BuilderType SystemBoolean { get; } = new(typeof(bool)) { IsGenerated = false, UnmanagedType = UnmanagedType.U4, PrimitiveTypeCode = PrimitiveTypeCode.Boolean, IsValueType = true };
+        public static BuilderType SystemBoolean { get; } = new(typeof(bool)) { IsGenerated = false, UnmanagedType = UnmanagedType.U1, PrimitiveTypeCode = PrimitiveTypeCode.Boolean, IsValueType = true };
         public static BuilderType SystemByte { get; } = new(typeof(byte)) { IsGenerated = false, PrimitiveTypeCode = PrimitiveTypeCode.Byte, IsValueType = true };
         public static BuilderType SystemChar { get; } = new(typeof(char)) { IsGenerated = false, PrimitiveTypeCode = PrimitiveTypeCode.Char, IsValueType = true };
         public static BuilderType SystemDouble { get; } = new(typeof(double)) { IsGenerated = false, PrimitiveTypeCode = PrimitiveTypeCode.Double, IsValueType = true };

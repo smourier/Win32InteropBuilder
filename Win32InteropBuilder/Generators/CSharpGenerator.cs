@@ -588,7 +588,7 @@ namespace Win32InteropBuilder.Generators
                 {
                     var mapped = context.MapType(method.ReturnTypeFullName);
 
-                    if (mapped is InterfaceType)
+                    if (mapped is InterfaceType || mapped is PointerType)
                     {
                         typeName = IntPtrTypeName;
                     }
@@ -646,7 +646,7 @@ namespace Win32InteropBuilder.Generators
             context.CurrentWriter.WithParens(() =>
             {
                 var elementName = type.ElementName ?? "Data";
-                var elementTypeName = GetTypeReferenceName(type.ElementType.GetGeneratedName(context));
+                var elementTypeName = type.ElementType is PointerType ? IntPtrTypeName : GetTypeReferenceName(type.ElementType.GetGeneratedName(context));
 
                 context.CurrentWriter.WriteLine($"public const int Length = {type.Size};");
                 context.CurrentWriter.WriteLine();
@@ -958,7 +958,7 @@ namespace Win32InteropBuilder.Generators
                     }
                     else
                     {
-                        var um = mapped.UnmanagedType;
+                        var um = GetReturnUnmanagedType(context, type, method, mapped);
                         if (Configuration.MarshalAsError(mapped.FullName))
                         {
                             um = UnmanagedType.Error;
@@ -1270,17 +1270,36 @@ namespace Win32InteropBuilder.Generators
                 return context.GetParameterDef(parameter, def);
             }
 
+            // the type name is what the last pointer points to, so without this "in", "ref" and arrays would lose a level.
+            var allocatedByCallee = def.Direction == ParameterDirection.Out &&
+                parameter.NativeArray?.CountParameter?.Attributes.HasFlag(ParameterAttributes.Out) == true;
+            if (pt?.Indirections > 1 &&
+                def.TypeName != IntPtrTypeName &&
+                !allocatedByCallee &&
+                (parameter.NativeArray != null || def.Direction == ParameterDirection.In || def.Direction == ParameterDirection.Ref))
+            {
+                def.Comments = $" /* {def.TypeName}{new string('*', pt.Indirections)} */";
+                def.TypeName = IntPtrTypeName;
+                def.MarshalAs = null;
+            }
+
             if (parameter.NativeArray != null)
             {
                 // see https://github.com/dotnet/runtime/discussions/101494
                 if (def.TypeName == "bool")
                 {
-                    def.MarshalAs = new ParameterMarshalAs { UnmanagedType = UnmanagedType.LPArray, ArraySubType = UnmanagedType.U4 };
+                    def.MarshalAs = new ParameterMarshalAs { UnmanagedType = UnmanagedType.LPArray, ArraySubType = UnmanagedType.U1 };
                 }
                 else
                 {
                     def.MarshalAs = null;
                 }
+
+                // the count is the length of a string that the callee allocates, there is no array of strings.
+                if (def.Direction == ParameterDirection.Out && pt?.Indirections == 1 && IsArrayType(pt.FullName.NoPointerFullName) &&
+                    parameter.NativeArray.CountParameter?.Attributes.HasFlag(ParameterAttributes.Out) == true &&
+                    !parameter.NativeArray.CountParameter.Attributes.HasFlag(ParameterAttributes.In))
+                    return context.GetParameterDef(parameter, def);
 
                 var implicitArray = IsArrayType(mapped.FullName) && pt == null;
                 if (!implicitArray)
@@ -1296,9 +1315,10 @@ namespace Win32InteropBuilder.Generators
                         def.IsOut = true;
                         def.IsIn = true;
                     }
-                    else if (!parameter.NativeArray.CountParameter.Attributes.HasFlag(ParameterAttributes.Out) &&
-                        (pt != null || implicitArray))
+                    else if (pt?.Indirections == 1 ||
+                        (!parameter.NativeArray.CountParameter.Attributes.HasFlag(ParameterAttributes.Out) && (pt != null || implicitArray)))
                     {
+                        // one level of indirection is always the buffer of the caller, only a deeper one can be allocated by the callee.
                         def.Direction = null;
                         if (parameter.Attributes.HasFlag(ParameterAttributes.Out))
                         {
@@ -1425,6 +1445,15 @@ namespace Win32InteropBuilder.Generators
             }
 
             return context.GetParameterDef(parameter, def);
+        }
+
+        protected virtual UnmanagedType? GetReturnUnmanagedType(BuilderContext context, BuilderType type, BuilderMethod method, BuilderType mappedReturnType)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(type);
+            ArgumentNullException.ThrowIfNull(method);
+            ArgumentNullException.ThrowIfNull(mappedReturnType);
+            return mappedReturnType.UnmanagedType;
         }
 
         protected virtual bool IsStringType(FullName typeName)
