@@ -679,11 +679,10 @@ namespace Win32InteropBuilder.Generators
                     CSharpGeneratorMethodOptions.Public |
                     CSharpGeneratorMethodOptions.OutAsRef | // because it's more simple otherwise we'd have to copy structs variables
                     CSharpGeneratorMethodOptions.ComOutPtrAsIntPtr | // because it's more simple
+                    CSharpGeneratorMethodOptions.ComPtrAsIntPtr |
                     CSharpGeneratorMethodOptions.NoLineReturn |
                     CSharpGeneratorMethodOptions.Unsafe);
 
-                context.CurrentWriter.WriteLine(" =>");
-                context.CurrentWriter.Indent++;
                 string? argumentsTypes = null;
                 string? arguments = null;
                 if (methodReturn.Parameters.Count > 0)
@@ -693,8 +692,30 @@ namespace Win32InteropBuilder.Generators
                 }
 
                 var slot = startSlot + i;
-                context.CurrentWriter.WriteLine($"((delegate* unmanaged<{identifier}*{argumentsTypes}, {methodReturn.ReturnTypeName}>)(((void**)*((void**){VTablePtr}))[{slot}]))(({identifier}*){VTablePtr}{arguments});");
-                context.CurrentWriter.Indent--;
+                var call = $"((delegate* unmanaged<{identifier}*{argumentsTypes}, {methodReturn.ReturnTypeName}>)(((void**)*((void**){VTablePtr}))[{slot}]))(({identifier}*){VTablePtr}{arguments});";
+                var pinned = methodReturn.Parameters.Where(p => p.IsPinned).ToArray();
+                if (pinned.Length == 0)
+                {
+                    context.CurrentWriter.WriteLine(" =>");
+                    context.CurrentWriter.Indent++;
+                    context.CurrentWriter.WriteLine(call);
+                    context.CurrentWriter.Indent--;
+                }
+                else
+                {
+                    context.CurrentWriter.WriteLine();
+                    context.CurrentWriter.WithParens(() =>
+                    {
+                        foreach (var parameter in pinned)
+                        {
+                            context.CurrentWriter.WriteLine(parameter.ToFixedStatement());
+                        }
+
+                        context.CurrentWriter.Indent++;
+                        context.CurrentWriter.WriteLine(methodReturn.ReturnTypeName == VoidTypeName ? call : "return " + call);
+                        context.CurrentWriter.Indent--;
+                    });
+                }
 
                 if (i != type.Methods.Count - 1)
                 {
@@ -1029,6 +1050,11 @@ namespace Win32InteropBuilder.Generators
                     parameterOptions |= CSharpGeneratorParameterOptions.ComOutPtrAsIntPtr;
                 }
 
+                if (options.HasFlag(CSharpGeneratorMethodOptions.ComPtrAsIntPtr))
+                {
+                    parameterOptions |= CSharpGeneratorParameterOptions.ComPtrAsIntPtr;
+                }
+
                 var parameterCode = GenerateCode(context, type, method, methodPatch, parameter, j, parameterOptions);
                 methodReturn.Parameters.Add(parameterCode);
                 if (j != method.Parameters.Count - 1)
@@ -1318,8 +1344,9 @@ namespace Win32InteropBuilder.Generators
                     def.IsIn = true;
                 }
 
-                if (parameter.Attributes.HasFlag(ParameterAttributes.Out) &&
-                    !parameter.Attributes.HasFlag(ParameterAttributes.In) &&
+                if ((options.HasFlag(CSharpGeneratorParameterOptions.ComPtrAsIntPtr) ||
+                    (parameter.Attributes.HasFlag(ParameterAttributes.Out) &&
+                    !parameter.Attributes.HasFlag(ParameterAttributes.In))) &&
                     parameter.NativeArray != null &&
                     context.AllTypes.TryGetValue(mapped.FullName.NoPointerFullName, out var pointed2) &&
                     pointed2 is InterfaceType iface2 &&
@@ -1366,7 +1393,7 @@ namespace Win32InteropBuilder.Generators
                 def.TypeName += "?";
             }
 
-            if (pt != null && context.AllTypes[pt.FullName.NoPointerFullName] is InterfaceType && def.Direction == ParameterDirection.Out)
+            if (pt != null && context.AllTypes[pt.FullName.NoPointerFullName] is InterfaceType pointedType && def.Direction == ParameterDirection.Out)
             {
                 if (options.HasFlag(CSharpGeneratorParameterOptions.ComOutPtrAsIntPtr))
                     return context.GetParameterDef(parameter, new ParameterDef
@@ -1376,7 +1403,7 @@ namespace Win32InteropBuilder.Generators
                     });
 
                 var copTarget = context.Configuration.Generation.ComOutPtrTarget;
-                if (copTarget == ComOutPtrTarget.UniqueObject)
+                if (copTarget == ComOutPtrTarget.UniqueObject && pointedType.IsIUnknownDerived)
                     return context.GetParameterDef(parameter, new ParameterDef
                     {
                         TypeName = def.TypeName,
@@ -1387,6 +1414,13 @@ namespace Win32InteropBuilder.Generators
 
             if (mapped is InterfaceType itype2 && itype2.IsIUnknownDerived && def.MarshalUsing == null)
             {
+                if (options.HasFlag(CSharpGeneratorParameterOptions.ComPtrAsIntPtr))
+                    return context.GetParameterDef(parameter, new ParameterDef
+                    {
+                        TypeName = IntPtrTypeName,
+                        Comments = $" /* {def.TypeName} */",
+                    });
+
                 def.MarshalUsing = new ParameterMarshalUsing { TypeName = $"UniqueComInterfaceMarshaller<{def.TypeName}>" };
             }
 
@@ -1504,7 +1538,7 @@ namespace Win32InteropBuilder.Generators
             }
 
             var identifier = GetIdentifier(parameter.Name);
-            var parameterReturn = new CSharpGeneratorParameter(identifier, def.TypeName!, def.Direction);
+            var parameterReturn = new CSharpGeneratorParameter(identifier, def.TypeName!, direction != null ? def.Direction : null);
             context.CurrentWriter.Write($"{inAtt}{outAtt}{marshalAs}{marshalUsing}{direction}{def.TypeName}{def.Comments} {identifier}");
             return parameterReturn;
         }

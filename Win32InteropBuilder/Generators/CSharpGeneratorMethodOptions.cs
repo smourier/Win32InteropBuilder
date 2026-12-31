@@ -10,5 +10,6 @@
         ComOutPtrAsIntPtr = 0x10,
         NoLineReturn = 0x20,
         ReadOnly = 0x20,
+        ComPtrAsIntPtr = 0x40,
     }
 }

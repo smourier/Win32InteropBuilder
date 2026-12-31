@@ -1,4 +1,7 @@
-﻿#if DEBUG
+﻿using System.Reflection;
+using System.Runtime.InteropServices;
+
+#if DEBUG
 [assembly: AssemblyConfiguration("DEBUG")]
 #else
 [assembly: AssemblyConfiguration("RELEASE")]
